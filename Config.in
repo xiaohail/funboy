@@ -1,0 +1,9 @@
+config BR2_PACKAGE_RETROARCH
+	bool "retroarch"
+	depends on BR2_arm
+	help
+	  RetroArch is the reference frontend for the libretro API.
+	  https://www.libretro.com/
+
+source "$BR2_EXTERNAL_Funboy_PATH/package/fbtest/Config.in"
+source "$BR2_EXTERNAL_Funboy_PATH/package/libretro-2048/Config.in"

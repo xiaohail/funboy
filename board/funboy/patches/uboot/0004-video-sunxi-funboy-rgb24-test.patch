@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Mon, 15 Jun 2026 20:40:00 +0800
+Subject: [PATCH] video: sunxi: set Funboy ST7701S RGB24 pixel format
+
+The ST7701S RGB24 format maps DB[23:16] to R[7:0], DB[15:8] to G[7:0],
+and DB[7:0] to B[7:0]. The Funboy board routes only the high six bits of
+each channel and ties R0/R1/G0/G1/B0/B1 low, so keep the controller in
+24-bit mode while leaving the existing RGB666 pin group in place.
+---
+ drivers/video/sunxi/st7701s.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/video/sunxi/st7701s.c b/drivers/video/sunxi/st7701s.c
+--- a/drivers/video/sunxi/st7701s.c
++++ b/drivers/video/sunxi/st7701s.c
+@@ -140,7 +140,7 @@ static struct ili9806_reg ili9806_data[] = {
+     .val = {0x77,0x01,0x00,0x00,0x00}
+ 	},{
+ 	.comm =0x3A,
+-    .val = {0x66}
++    .val = {0x77}
+     }
+ };
+ 
+-- 
+2.39.5

@@ -1,0 +1,146 @@
+--- a/arch/arm/boot/dts/sun8i-a33-funboy-40a.dts
++++ b/arch/arm/boot/dts/sun8i-a33-funboy-40a.dts
+@@ -46,7 +46,7 @@
+ 	gpio-keys {
+ 		compatible = "gpio-keys-polled";
+ 		input-name = "gpio-keys";
+-		poll-interval = <100>;
++		poll-interval = <20>;
+ 		pinctrl-names = "default";
+ 		pinctrl-0 = <&gpio_keys
+ 					&gpio_key_l>;
+@@ -74,7 +74,7 @@
+ 			gpios = <&pio 4 3 GPIO_ACTIVE_LOW>;
+ 			linux,input-type = <1>;
+ 			linux,input-value = <1>;
+-			linux,code = <103>;
++			linux,code = <KEY_UP>;
+ 			debounce-interval=<20>;
+ 		};
+ 		key-down {
+@@ -82,7 +82,7 @@
+ 			gpios = <&pio 4 2 GPIO_ACTIVE_LOW>;
+ 			linux,input-type = <1>;
+ 			linux,input-value = <1>;
+-			linux,code = <108>;
++			linux,code = <KEY_DOWN>;
+ 			debounce-interval=<20>;
+ 		};
+ 		key-left {
+@@ -90,7 +90,7 @@
+ 			gpios = <&pio 4 0 GPIO_ACTIVE_LOW>;
+ 			linux,input-type = <1>;
+ 			linux,input-value = <1>;
+-			linux,code = <105>;
++			linux,code = <KEY_LEFT>;
+ 			debounce-interval=<20>;
+ 		};
+ 		key-right {
+@@ -98,7 +98,7 @@
+ 			gpios = <&pio 4 5 GPIO_ACTIVE_LOW>;
+ 			linux,input-type = <1>;
+ 			linux,input-value = <1>;
+-			linux,code = <106>;
++			linux,code = <KEY_RIGHT>;
+ 			debounce-interval=<20>;
+ 		};
+ 
+@@ -107,7 +107,7 @@
+ 			gpios = <&pio 4 9 GPIO_ACTIVE_LOW>;
+ 			linux,input-type = <1>;
+ 			linux,input-value = <1>;
+-			linux,code = <30>;
++			linux,code = <BTN_A>;
+ 			debounce-interval=<20>;
+ 		};
+ 		key-b {
+@@ -115,7 +115,7 @@
+ 			gpios = <&pio 4 7 GPIO_ACTIVE_LOW>;
+ 			linux,input-type = <1>;
+ 			linux,input-value = <1>;
+-			linux,code = <48>;
++			linux,code = <BTN_B>;
+ 			debounce-interval=<20>;
+ 		};
+ 		key-x {
+@@ -123,7 +123,7 @@
+ 			gpios = <&pio 4 10 GPIO_ACTIVE_LOW>;
+ 			linux,input-type = <1>;
+ 			linux,input-value = <1>;
+-			linux,code = <120>;
++			linux,code = <BTN_X>;
+ 			debounce-interval=<20>;
+ 		};
+ 		key-y {
+@@ -131,7 +131,7 @@
+ 			gpios = <&pio 4 8 GPIO_ACTIVE_LOW>;
+ 			linux,input-type = <1>;
+ 			linux,input-value = <1>;
+-			linux,code = <121>;//? 110
++			linux,code = <BTN_Y>;
+ 			debounce-interval=<20>;
+ 		};
+ 		key-ll {
+@@ -139,7 +139,7 @@
+ 			gpios = <&pio 4 16 GPIO_ACTIVE_LOW>;
+ 			linux,input-type = <1>;
+ 			linux,input-value = <1>;
+-			linux,code = <104>;
++			linux,code = <BTN_TL>;
+ 			debounce-interval=<20>;
+ 		};
+ 
+@@ -148,7 +148,7 @@
+ 			gpios = <&pio 4 11 GPIO_ACTIVE_LOW>;
+ 			linux,input-type = <1>;
+ 			linux,input-value = <1>;
+-			linux,code = <109>;
++			linux,code = <BTN_TR>;
+ 			debounce-interval=<20>;
+ 		};
+ 
+@@ -157,7 +157,7 @@
+ 			gpios = <&pio 4 1 GPIO_ACTIVE_LOW>;
+ 			linux,input-type = <1>;
+ 			linux,input-value = <1>;
+-			linux,code = <107>;
++			linux,code = <BTN_SELECT>;
+ 			debounce-interval=<20>;
+ 		};
+ 		key-start {
+@@ -165,7 +165,7 @@
+ 			gpios = <&pio 4 12 GPIO_ACTIVE_LOW>;
+ 			linux,input-type = <1>;
+ 			linux,input-value = <1>;
+-			linux,code = <115>;
++			linux,code = <BTN_START>;
+ 			debounce-interval=<20>;
+ 		};
+ 		key-home {
+@@ -173,7 +173,7 @@
+ 			gpios = <&pio 4 4 GPIO_ACTIVE_LOW>;
+ 			linux,input-type = <1>;
+ 			linux,input-value = <1>;
+-			linux,code = <102>;//home
++			linux,code = <BTN_MODE>;
+ 			debounce-interval=<20>;
+ 		};
+ 		key-menu {
+@@ -181,7 +181,7 @@
+ 			gpios = <&pio 4 6 GPIO_ACTIVE_LOW>;
+ 			linux,input-type = <1>;
+ 			linux,input-value = <1>;
+-			linux,code = <16>; //menu Q
++			linux,code = <KEY_MENU>;
+ 			debounce-interval=<20>;
+ 		};
+ 	};
+@@ -264,7 +264,7 @@
+ 	A0 B1 C2 D3 E4 F5 G6 H7 I8 J9 K10 L11
+ 	*/
+ 	gpio_keys: gpio-keys {
+-		pins = "PE0", "PE1", "PE2","PE3", "PE4", "PE5","PE6", "PE7", "PE8","PE9", "PE10", "PE11","PE12", "PE16","PE14";
++		pins = "PE0", "PE1", "PE2", "PE3", "PE4", "PE5", "PE6", "PE7", "PE8", "PE9", "PE10", "PE11", "PE12", "PE16";
+ 		function = "gpio_in";
+ 		bias-pull-up;
+ 	};

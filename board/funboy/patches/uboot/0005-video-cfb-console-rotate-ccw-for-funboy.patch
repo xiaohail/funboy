@@ -1,0 +1,191 @@
+--- a/drivers/video/cfb_console.c
++++ b/drivers/video/cfb_console.c
+@@ -179,13 +179,19 @@
+ #define VIDEO_LOGO_HEIGHT	0
+ #endif /* CONFIG_VIDEO_LOGO */
+ 
++#define FUNBOY_CFB_ROTATE_CCW	1
++#ifdef FUNBOY_CFB_ROTATE_CCW
++#define VIDEO_COLS		VIDEO_VISIBLE_ROWS
++#define VIDEO_ROWS		VIDEO_VISIBLE_COLS
++#else
+ #define VIDEO_COLS		VIDEO_VISIBLE_COLS
+ #define VIDEO_ROWS		VIDEO_VISIBLE_ROWS
++#endif
+ #ifndef VIDEO_LINE_LEN
+-#define VIDEO_LINE_LEN		(VIDEO_COLS * VIDEO_PIXEL_SIZE)
++#define VIDEO_LINE_LEN		(VIDEO_VISIBLE_COLS * VIDEO_PIXEL_SIZE)
+ #endif
+-#define VIDEO_SIZE		(VIDEO_ROWS * VIDEO_LINE_LEN)
+-#define VIDEO_BURST_LEN		(VIDEO_COLS/8)
++#define VIDEO_SIZE		(VIDEO_VISIBLE_ROWS * VIDEO_LINE_LEN)
++#define VIDEO_BURST_LEN		(VIDEO_VISIBLE_COLS/8)
+ 
+ #ifdef	CONFIG_VIDEO_LOGO
+ #define CONSOLE_ROWS		((VIDEO_ROWS - video_logo_height) / VIDEO_FONT_HEIGHT)
+@@ -251,6 +257,42 @@
+ 
+ static int cfb_do_flush_cache;
+ 
++#ifdef FUNBOY_CFB_ROTATE_CCW
++static inline u32 *funboy_cfb_rot_addr(int x, int y)
++{
++	int px;
++	int py;
++
++	if (x < 0 || y < 0 || x >= VIDEO_COLS || y >= VIDEO_ROWS)
++		return NULL;
++
++	px = y;
++	py = VIDEO_COLS - 1 - x;
++	if (px < 0 || py < 0 || px >= VIDEO_VISIBLE_COLS || py >= VIDEO_VISIBLE_ROWS)
++		return NULL;
++
++	return (u32 *)((u8 *)video_fb_address + py * VIDEO_LINE_LEN +
++		      px * VIDEO_PIXEL_SIZE);
++}
++
++static inline void funboy_cfb_rot_put_pixel32(int x, int y, u32 color)
++{
++	u32 *dst = funboy_cfb_rot_addr(x, y);
++
++	if (dst)
++		*dst = SWAP32(color);
++}
++
++static void funboy_cfb_rot_fill_rect32(int x, int y, int w, int h, u32 color)
++{
++	int xx, yy;
++
++	for (yy = y; yy < y + h; yy++)
++		for (xx = x; xx < x + w; xx++)
++			funboy_cfb_rot_put_pixel32(xx, yy, color);
++}
++#endif
++
+ #ifdef CONFIG_CFB_CONSOLE_ANSI
+ static char ansi_buf[10];
+ static int ansi_buf_size;
+@@ -326,6 +368,29 @@
+ 	u8 *cdat, *dest, *dest0;
+ 	int rows, offset, c;
+ 
++#ifdef FUNBOY_CFB_ROTATE_CCW
++	if (VIDEO_DATA_FORMAT == GDF_32BIT_X888RGB) {
++		int ch;
++
++		for (ch = 0; ch < count; ch++) {
++			c = s[ch];
++			cdat = video_fontdata + c * VIDEO_FONT_HEIGHT;
++			for (rows = 0; rows < VIDEO_FONT_HEIGHT; rows++) {
++				int bit;
++				u8 bits = cdat[rows];
++
++				for (bit = 0; bit < VIDEO_FONT_WIDTH; bit++) {
++					u32 color = (bits & (0x80 >> bit)) ? fgx : bgx;
++
++					funboy_cfb_rot_put_pixel32(xx + ch * VIDEO_FONT_WIDTH + bit,
++							       yy + rows, color);
++				}
++			}
++		}
++		return;
++	}
++#endif
++
+ 	offset = yy * VIDEO_LINE_LEN + xx * VIDEO_PIXEL_SIZE;
+ 	dest0 = video_fb_address + offset;
+ 
+@@ -529,6 +594,21 @@
+ 	int firsty = yy * VIDEO_LINE_LEN;
+ 	int lasty = (yy + VIDEO_FONT_HEIGHT) * VIDEO_LINE_LEN;
+ 	int x, y;
++
++#ifdef FUNBOY_CFB_ROTATE_CCW
++	if (VIDEO_DATA_FORMAT == GDF_32BIT_X888RGB) {
++		for (y = yy; y < yy + VIDEO_FONT_HEIGHT; y++) {
++			for (x = xx; x < xx + VIDEO_FONT_WIDTH; x++) {
++				u32 *dest = funboy_cfb_rot_addr(x, y);
++
++				if (dest)
++					*dest = ~*dest;
++			}
++		}
++		return;
++	}
++#endif
++
+ 	for (y = firsty; y < lasty; y += VIDEO_LINE_LEN) {
+ 		for (x = firstx; x < lastx; x++) {
+ 			u8 *dest = (u8 *)(video_fb_address) + x + y;
+@@ -578,6 +658,15 @@
+ 
+ static void console_clear_line(int line, int begin, int end)
+ {
++#ifdef FUNBOY_CFB_ROTATE_CCW
++	if (VIDEO_DATA_FORMAT == GDF_32BIT_X888RGB) {
++		funboy_cfb_rot_fill_rect32(VIDEO_FONT_WIDTH * begin,
++					 video_logo_height + VIDEO_FONT_HEIGHT * line,
++					 VIDEO_FONT_WIDTH * (end - begin + 1),
++					 VIDEO_FONT_HEIGHT, bgx);
++		return;
++	}
++#endif
+ #ifdef VIDEO_HW_RECTFILL
+ 	video_hw_rectfill(VIDEO_PIXEL_SIZE,		/* bytes per pixel */
+ 			  VIDEO_FONT_WIDTH * begin,	/* dest pos x */
+@@ -616,6 +705,18 @@
+ 	const int rows = CONFIG_CONSOLE_SCROLL_LINES;
+ 	int i;
+ 
++#ifdef FUNBOY_CFB_ROTATE_CCW
++	if (VIDEO_DATA_FORMAT == GDF_32BIT_X888RGB) {
++		/* The rotated CFB rows are not contiguous in memory. Keep boot output
++		 * readable by clearing instead of using the normal linear memmove path.
++		 */
++		for (i = 0; i < CONSOLE_ROWS; i++)
++			console_clear_line(i, 0, CONSOLE_COLS - 1);
++		console_row = 0;
++		return;
++	}
++#endif
++
+ 	/* copy up rows ignoring the first one */
+ 
+ #ifdef VIDEO_HW_BITBLT
+@@ -1780,6 +1881,35 @@
+ 		}
+ 	}
+ 
++#ifdef FUNBOY_CFB_ROTATE_CCW
++	if (VIDEO_DATA_FORMAT == GDF_32BIT_X888RGB) {
++		int row;
++
++		for (row = 0; row < video_logo_height; row++) {
++			for (i = 0; i < VIDEO_LOGO_WIDTH; i++) {
++				if (black) {
++					r = 0x00;
++					g = 0x00;
++					b = 0x00;
++				} else {
++					r = logo_red[*source - VIDEO_LOGO_LUT_OFFSET];
++					g = logo_green[*source - VIDEO_LOGO_LUT_OFFSET];
++					b = logo_blue[*source - VIDEO_LOGO_LUT_OFFSET];
++				}
++				funboy_cfb_rot_put_pixel32(x + i, y + row,
++							   (r << 16) | (g << 8) | b);
++				source++;
++			}
++		}
++#ifdef CONFIG_VIDEO_BMP_LOGO
++		free(logo_red);
++		free(logo_green);
++		free(logo_blue);
++#endif
++		return;
++	}
++#endif
++
+ 	while (ycount--) {
+ #if defined(VIDEO_FB_16BPP_PIXEL_SWAP)
+ 		int xpos = x;

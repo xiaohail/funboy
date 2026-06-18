@@ -1,0 +1,90 @@
+#!/bin/sh
+#
+# RetroArch startup script for Funboy
+# Launches on tty1 automatically
+#
+
+DAEMON=/usr/local/bin/retroarch
+HOME=/root
+USER=root
+BASE_CONFIG=/etc/retroarch.cfg
+RUNTIME_CONFIG=/tmp/retroarch.cfg
+LOGFILE=/tmp/retroarch.log
+KEYSEND_FIFO=/tmp/keysend.fifo
+
+prepare_config() {
+	cp "$BASE_CONFIG" "$RUNTIME_CONFIG" || return 1
+
+	if [ -c /dev/dri/card0 ]; then
+		echo 'video_driver = "drm"' >> "$RUNTIME_CONFIG"
+		echo "drm"
+		return 0
+	fi
+
+	if [ -c /dev/fb0 ]; then
+		echo 'video_driver = "sdl"' >> "$RUNTIME_CONFIG"
+		echo "sdl"
+		return 0
+	fi
+
+	return 1
+}
+
+start() {
+	printf "Starting RetroArch... "
+	export HOME=/root
+	VIDEO_BACKEND=$(prepare_config) || {
+		echo "FAIL: no /dev/dri/card0 or /dev/fb0"
+		return 1
+	}
+
+	if [ "$VIDEO_BACKEND" = "sdl" ]; then
+		export RA_SDL_DIRECT_FBDEV=1
+		export RA_SDL_FBDEV_ROTATE=ccw
+		export SDL_VIDEODRIVER=dummy
+		export SDL_FBDEV=/dev/fb0
+		export SDL_FBACCEL=0
+		export SDL_NOMOUSE=1
+		export SDL_AUDIODRIVER=dummy
+	fi
+
+	killall keysend 2>/dev/null
+
+	$DAEMON --config="$RUNTIME_CONFIG" --menu --verbose >"$LOGFILE" 2>&1 &
+	PID=$!
+	sleep 5
+
+	if kill -0 "$PID" 2>/dev/null; then
+		echo "OK ($VIDEO_BACKEND)"
+	else
+		echo "FAIL ($VIDEO_BACKEND), see $LOGFILE"
+		return 1
+	fi
+}
+
+stop() {
+	killall retroarch 2>/dev/null
+	killall keysend 2>/dev/null
+	echo "Stopped RetroArch"
+}
+
+restart() {
+	stop
+	sleep 1
+	start
+}
+
+case "$1" in
+	start)
+		start
+		;;
+	stop)
+		stop
+		;;
+	restart)
+		restart
+		;;
+	*)
+		echo "Usage: $0 {start|stop|restart}"
+		exit 1
+esac

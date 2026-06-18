@@ -1,0 +1,421 @@
+--- a/gfx/drivers/sdl_gfx.c
++++ b/gfx/drivers/sdl_gfx.c
+@@ -15,8 +15,14 @@
+  *  If not, see <http://www.gnu.org/licenses/>.
+  */
+ 
++#include <errno.h>
++#include <fcntl.h>
+ #include <stdlib.h>
+ #include <string.h>
++#include <unistd.h>
++#include <linux/fb.h>
++#include <sys/ioctl.h>
++#include <sys/mman.h>
+ 
+ #include <gfx/scaler/scaler.h>
+ #include <gfx/video_frame.h>
+@@ -54,6 +60,18 @@
+    struct scaler_ctx scaler;
+    sdl_menu_frame_t menu;
+    SDL_Surface *screen;
++   bool direct_fbdev;
++   int fb_fd;
++   uint8_t *fb_mem;
++   uint8_t *fb_shadow;
++   size_t fb_mem_size;
++   size_t fb_shadow_size;
++   size_t fb_visible_size;
++   unsigned fb_width;
++   unsigned fb_height;
++   unsigned fb_line_length;
++   bool fb_rotate_ccw;
++   bool fb_write_failed;
+ 
+    void *font;
+    const font_renderer_driver_t *font_driver;
+@@ -72,15 +90,256 @@
+    if (vid->menu.frame)
+       SDL_FreeSurface(vid->menu.frame);
+ 
++   if (vid->direct_fbdev && vid->screen)
++      SDL_FreeSurface(vid->screen);
++
+    if (vid->font)
+       vid->font_driver->free(vid->font);
+ 
++   free(vid->fb_shadow);
++
++   if (vid->fb_mem && vid->fb_mem != MAP_FAILED)
++      munmap(vid->fb_mem, vid->fb_mem_size);
++
++   if (vid->fb_fd >= 0)
++      close(vid->fb_fd);
++
+    scaler_ctx_gen_reset(&vid->scaler);
+    scaler_ctx_gen_reset(&vid->menu.scaler);
+ 
+    free(vid);
+ }
+ 
++static bool sdl_fbdev_env_enabled(void)
++{
++   const char *env = getenv("RA_SDL_DIRECT_FBDEV");
++
++   return env && *env && strcmp(env, "0") != 0;
++}
++
++static bool sdl_fbdev_rotate_ccw(void)
++{
++   const char *env = getenv("RA_SDL_FBDEV_ROTATE");
++
++   return env && (!strcmp(env, "ccw") || !strcmp(env, "270") || !strcmp(env, "3"));
++}
++
++static bool sdl_fbdev_init(sdl_video_t *vid)
++{
++   uint32_t rmask, gmask, bmask;
++   struct fb_fix_screeninfo finfo;
++   struct fb_var_screeninfo vinfo;
++   const char *fbdev = getenv("SDL_FBDEV");
++
++   if (!fbdev || !*fbdev)
++      fbdev = "/dev/fb0";
++
++   vid->fb_fd = open(fbdev, O_RDWR);
++   if (vid->fb_fd < 0)
++   {
++      RARCH_ERR("[SDL/fbdev] Failed to open %s: %s.\n",
++            fbdev, strerror(errno));
++      return false;
++   }
++
++   if (ioctl(vid->fb_fd, FBIOGET_FSCREENINFO, &finfo) < 0 ||
++         ioctl(vid->fb_fd, FBIOGET_VSCREENINFO, &vinfo) < 0)
++   {
++      RARCH_ERR("[SDL/fbdev] Failed to query %s: %s.\n",
++            fbdev, strerror(errno));
++      return false;
++   }
++
++   if (vinfo.bits_per_pixel != 32 ||
++         vinfo.red.length != 8 ||
++         vinfo.green.length != 8 ||
++         vinfo.blue.length != 8)
++   {
++      RARCH_ERR("[SDL/fbdev] Unsupported fb format: %ux%u %u bpp "
++            "R%u:%u G%u:%u B%u:%u.\n",
++            vinfo.xres, vinfo.yres, vinfo.bits_per_pixel,
++            vinfo.red.offset, vinfo.red.length,
++            vinfo.green.offset, vinfo.green.length,
++            vinfo.blue.offset, vinfo.blue.length);
++      return false;
++   }
++
++   vid->fb_width        = vinfo.xres;
++   vid->fb_height       = vinfo.yres;
++   vid->fb_line_length  = finfo.line_length;
++   vid->fb_visible_size = (size_t)vid->fb_line_length * vid->fb_height;
++   vid->fb_mem_size     = finfo.smem_len;
++   vid->fb_shadow_size  = vid->fb_visible_size;
++   vid->fb_rotate_ccw   = sdl_fbdev_rotate_ccw();
++
++   if (!vid->fb_line_length || vid->fb_mem_size < vid->fb_visible_size)
++   {
++      RARCH_ERR("[SDL/fbdev] Invalid fb geometry: line=%u visible=%lu "
++            "mem=%lu.\n", vid->fb_line_length,
++            (unsigned long)vid->fb_visible_size,
++            (unsigned long)vid->fb_mem_size);
++      return false;
++   }
++
++   vid->fb_shadow = (uint8_t*)malloc(vid->fb_shadow_size);
++   if (!vid->fb_shadow)
++   {
++      RARCH_ERR("[SDL/fbdev] Failed to allocate shadow framebuffer.\n");
++      return false;
++   }
++   memset(vid->fb_shadow, 0xff, vid->fb_shadow_size);
++
++   vid->fb_mem = (uint8_t*)mmap(NULL, vid->fb_mem_size,
++         PROT_READ | PROT_WRITE, MAP_SHARED, vid->fb_fd, 0);
++   if (vid->fb_mem == MAP_FAILED)
++   {
++      RARCH_WARN("[SDL/fbdev] mmap fallback unavailable for %s: %s.\n",
++            fbdev, strerror(errno));
++      vid->fb_mem = NULL;
++   }
++
++   rmask = ((1U << vinfo.red.length) - 1U) << vinfo.red.offset;
++   gmask = ((1U << vinfo.green.length) - 1U) << vinfo.green.offset;
++   bmask = ((1U << vinfo.blue.length) - 1U) << vinfo.blue.offset;
++
++   vid->screen = SDL_CreateRGBSurface(SDL_SWSURFACE,
++         vid->fb_rotate_ccw ? vid->fb_height : vid->fb_width,
++         vid->fb_rotate_ccw ? vid->fb_width : vid->fb_height,
++         32, rmask, gmask, bmask, 0);
++   if (!vid->screen)
++   {
++      RARCH_ERR("[SDL/fbdev] Failed to create shadow surface: %s.\n",
++            SDL_GetError());
++      return false;
++   }
++
++   RARCH_LOG("[SDL/fbdev] Direct framebuffer %s: %ux%u, stride=%u, "
++         "format=R%u:%u G%u:%u B%u:%u%s.\n",
++         fbdev, vid->screen->w, vid->screen->h, vid->fb_line_length,
++         vinfo.red.offset, vinfo.red.length,
++         vinfo.green.offset, vinfo.green.length,
++         vinfo.blue.offset, vinfo.blue.length,
++         vid->fb_rotate_ccw ? ", rotate=ccw" : "");
++
++   return true;
++}
++
++static void sdl_fbdev_present_rotated_ccw(sdl_video_t *vid)
++{
++   unsigned sx;
++   unsigned sy;
++   unsigned src_w = vid->screen->w;
++   unsigned src_h = vid->screen->h;
++
++   if (src_w != vid->fb_height || src_h != vid->fb_width)
++      return;
++
++   for (sy = 0; sy < src_h; sy++)
++   {
++      const uint32_t *src_row =
++         (const uint32_t*)((const uint8_t*)vid->screen->pixels +
++               (size_t)sy * vid->screen->pitch);
++
++      for (sx = 0; sx < src_w; sx++)
++      {
++         unsigned dx = sy;
++         unsigned dy = src_w - 1 - sx;
++         size_t off = (size_t)dy * vid->fb_line_length + (size_t)dx * 4;
++         uint32_t pixel = src_row[sx];
++
++         if (!memcmp(vid->fb_shadow + off, &pixel, sizeof(pixel)))
++            continue;
++
++         if (vid->fb_mem)
++            memcpy(vid->fb_mem + off, &pixel, sizeof(pixel));
++         else if (!vid->fb_write_failed)
++         {
++            if (lseek(vid->fb_fd, (off_t)off, SEEK_SET) != (off_t)off ||
++                  write(vid->fb_fd, &pixel, sizeof(pixel)) != (ssize_t)sizeof(pixel))
++            {
++               vid->fb_write_failed = true;
++               return;
++            }
++         }
++
++         memcpy(vid->fb_shadow + off, &pixel, sizeof(pixel));
++      }
++   }
++}
++
++static void sdl_fbdev_present(sdl_video_t *vid)
++{
++   unsigned y;
++   size_t row_bytes;
++
++   if (!vid->direct_fbdev || !vid->screen)
++      return;
++
++   if (vid->fb_rotate_ccw)
++   {
++      sdl_fbdev_present_rotated_ccw(vid);
++      return;
++   }
++
++   row_bytes = vid->screen->pitch;
++   if (row_bytes > vid->fb_line_length)
++      row_bytes = vid->fb_line_length;
++
++   if (!vid->fb_write_failed)
++   {
++      for (y = 0; y < vid->fb_height; y++)
++      {
++         off_t offset = (off_t)((size_t)y * vid->fb_line_length);
++         uint8_t *shadow = vid->fb_shadow + (size_t)y * vid->fb_line_length;
++         const uint8_t *src =
++            (const uint8_t*)vid->screen->pixels + (size_t)y * vid->screen->pitch;
++         ssize_t written;
++
++         if (!memcmp(shadow, src, row_bytes))
++            continue;
++
++         if (lseek(vid->fb_fd, offset, SEEK_SET) != offset)
++         {
++            vid->fb_write_failed = true;
++            RARCH_WARN("[SDL/fbdev] lseek failed, falling back to mmap: %s.\n",
++                  strerror(errno));
++            break;
++         }
++
++         written = write(vid->fb_fd, src, row_bytes);
++
++         if (written != (ssize_t)row_bytes)
++         {
++            vid->fb_write_failed = true;
++            RARCH_WARN("[SDL/fbdev] write failed, falling back to mmap: %s.\n",
++                  written < 0 ? strerror(errno) : "short write");
++            break;
++         }
++
++         memcpy(shadow, src, row_bytes);
++      }
++
++      if (!vid->fb_write_failed)
++         return;
++   }
++
++   if (!vid->fb_mem)
++      return;
++
++   for (y = 0; y < vid->fb_height; y++)
++   {
++      uint8_t *shadow = vid->fb_shadow + (size_t)y * vid->fb_line_length;
++      const uint8_t *src =
++         (const uint8_t*)vid->screen->pixels + (size_t)y * vid->screen->pitch;
++
++      if (!memcmp(shadow, src, row_bytes))
++         continue;
++
++      memcpy(vid->fb_mem + (size_t)y * vid->fb_line_length, src, row_bytes);
++      memcpy(shadow, src, row_bytes);
++   }
++}
++
+ static void sdl_init_font(sdl_video_t *vid,
+       bool video_font_enable,
+       const char *path_font,
+@@ -250,36 +509,51 @@
+    float msg_color_r               = settings->floats.video_msg_color_r;
+    float msg_color_g               = settings->floats.video_msg_color_g;
+    float msg_color_b               = settings->floats.video_msg_color_b;
++   bool direct_fbdev               = sdl_fbdev_env_enabled();
+ 
+ #ifdef HAVE_X11
+    XInitThreads();
+ #endif
+ 
++   if (!(vid = (sdl_video_t*)calloc(1, sizeof(*vid))))
++      return NULL;
++
++   vid->fb_fd         = -1;
++   vid->direct_fbdev  = direct_fbdev;
++
+    /* Initialise graphics subsystem, if required */
+-   if (sdl_subsystem_flags == 0)
++   if (!direct_fbdev && sdl_subsystem_flags == 0)
+    {
+       if (SDL_Init(SDL_INIT_VIDEO) < 0)
+-         return NULL;
++         goto error;
+    }
+-   else if ((sdl_subsystem_flags & SDL_INIT_VIDEO) == 0)
++   else if (!direct_fbdev && (sdl_subsystem_flags & SDL_INIT_VIDEO) == 0)
+    {
+       if (SDL_InitSubSystem(SDL_INIT_VIDEO) < 0)
+-         return NULL;
++         goto error;
+    }
+ 
+-   if (!(vid = (sdl_video_t*)calloc(1, sizeof(*vid))))
+-      return NULL;
++   if (direct_fbdev)
++   {
++      if (!sdl_fbdev_init(vid))
++         goto error;
+ 
+-   video_info = SDL_GetVideoInfo();
+-   full_x     = video_info->current_w;
+-   full_y     = video_info->current_h;
+-   RARCH_LOG("[SDL] Detecting desktop resolution %ux%u.\n", full_x, full_y);
++      full_x = vid->screen->w;
++      full_y = vid->screen->h;
++   }
++   else
++   {
++      video_info = SDL_GetVideoInfo();
++      full_x     = video_info->current_w;
++      full_y     = video_info->current_h;
++      RARCH_LOG("[SDL] Detecting desktop resolution %ux%u.\n", full_x, full_y);
+ 
+-   if (!video->fullscreen)
+-      RARCH_LOG("[SDL] Creating window @ %ux%u.\n", video->width, video->height);
++      if (!video->fullscreen)
++         RARCH_LOG("[SDL] Creating window @ %ux%u.\n", video->width, video->height);
+ 
+-   vid->screen = SDL_SetVideoMode(video->width, video->height, 32,
+-         SDL_HWSURFACE | SDL_HWACCEL | SDL_DOUBLEBUF | (video->fullscreen ? SDL_FULLSCREEN : 0));
++      vid->screen = SDL_SetVideoMode(video->width, video->height, 32,
++            SDL_HWSURFACE | SDL_HWACCEL | SDL_DOUBLEBUF | (video->fullscreen ? SDL_FULLSCREEN : 0));
++   }
+ 
+    /* We assume that SDL chooses ARGB8888.
+     * Assuming this simplifies the driver *a ton*.
+@@ -291,10 +565,11 @@
+       goto error;
+    }
+ 
+-   if (video->fullscreen)
++   if (!direct_fbdev && video->fullscreen)
+       SDL_ShowCursor(SDL_DISABLE);
+ 
+-   sdl_gfx_set_handles();
++   if (!direct_fbdev)
++      sdl_gfx_set_handles();
+ 
+    if (input && input_data)
+    {
+@@ -347,6 +622,9 @@
+ {
+    SDL_Event event;
+ 
++   if (vid->direct_fbdev)
++      return;
++
+    SDL_PumpEvents();
+    while (SDL_PeepEvents(&event, 1, SDL_GETEVENT, SDL_QUITMASK))
+    {
+@@ -377,6 +655,9 @@
+ 
+    if (vid->menu.active)
+    {
++      if (vid->direct_fbdev)
++         SDL_FillRect(vid->screen, NULL, 0);
++
+ #ifdef HAVE_MENU
+       menu_driver_frame(menu_is_alive, video_info);
+ #endif
+@@ -410,10 +691,13 @@
+          video_info->font_msg_pos_y);
+    }
+ 
+-   if (title[0])
++   if (title[0] && !vid->direct_fbdev)
+       SDL_WM_SetCaption(title, NULL);
+ 
+-   SDL_Flip(vid->screen);
++   if (vid->direct_fbdev)
++      sdl_fbdev_present(vid);
++   else
++      SDL_Flip(vid->screen);
+ 
+    return true;
+ }
+@@ -429,6 +713,11 @@
+ 
+ static bool sdl_gfx_focus(void *data)
+ {
++   sdl_video_t *vid = (sdl_video_t*)data;
++
++   if (vid && vid->direct_fbdev)
++      return true;
++
+    return (SDL_GetAppState() & (SDL_APPINPUTFOCUS | SDL_APPACTIVE)) == (SDL_APPINPUTFOCUS | SDL_APPACTIVE);
+ }
+ 

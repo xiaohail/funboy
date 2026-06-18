@@ -1,0 +1,101 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Mon, 15 Jun 2026 17:55:00 +0800
+Subject: [PATCH] video: sunxi: fix Funboy ST7701 LCD init
+
+The real Funboy panel is brought up by spi_lcd_ili9806_init() when
+CONFIG_VIDEO_ST7701S is enabled. The legacy st7701_init() path in
+sunxi_display.c is a second, different command sequence using the same
+GPIOs; after the real init owns the pins it only prints
+"Failed to request tft-cs".
+
+Do not run that duplicate init from the LCD startup path. This keeps the
+known-working panel bring-up while removing the misleading failed
+secondary initialization.
+
+The spi_lcd_ili9806_init() command table also has no per-command data
+length. Its old loop tried to stop when a data byte happened to equal the
+command byte, which means most commands continued sending the zero-filled
+tail of the 150-byte parameter buffer. Add explicit lengths so the panel
+receives only the intended initialization bytes.
+---
+ drivers/video/sunxi/st7701s.c       | 27 ++++++++++++++-------------
+ drivers/video/sunxi/sunxi_display.c |  1 -
+ 2 files changed, 14 insertions(+), 14 deletions(-)
+
+diff --git a/drivers/video/sunxi/st7701s.c b/drivers/video/sunxi/st7701s.c
+--- a/drivers/video/sunxi/st7701s.c
++++ b/drivers/video/sunxi/st7701s.c
+@@ -143,6 +143,13 @@
+     .val = {0x66}
+     }
+ };
++
++static const u8 ili9806_data_len[] = {
++    5, 2, 2, 2, 1, 1, 16, 16, 5, 1, 1, 1, 1, 1, 1, 1, 1,
++    1, 1, 1, 3, 11, 13, 4, 2, 16, 4, 2, 16, 7, 2, 16, 5,
++    1,
++};
++
+ #if 0
+ static struct ili9806_reg ili9806_data[] = {
+     //bank 0
+@@ -322,6 +328,7 @@ static void ili9806_WriteData(unsigned char i)
+ 
+ 
+ #define WRITE_ARRY ili9806_data
++#define WRITE_ARRY_LEN ili9806_data_len
+ #define LEN_ARRAY(x, y) sizeof(x) / sizeof(y)
+ void spi_lcd_ili9806_config(void)
+ {
+@@ -335,6 +342,11 @@ void spi_lcd_ili9806_config(void)
+ 
+     ili9806_WriteCommand(0x11);
+     mdelay(120);
++    if (LEN_ARRAY(WRITE_ARRY, struct ili9806_reg) != LEN_ARRAY(WRITE_ARRY_LEN, u8)) {
++        printf("ili9806 init table length mismatch\n");
++        return;
++    }
++
+     for (row = 0; row < LEN_ARRAY(WRITE_ARRY, struct ili9806_reg); ++row) {
+         //printf("INFO: comm[%d] is = 0x%x \n", row, WRITE_ARRY[row].comm);
+         ili9806_WriteCommand(WRITE_ARRY[row].comm);
+@@ -342,18 +354,7 @@ void spi_lcd_ili9806_config(void)
+-        for (column = 0; column < LEN_ARRAY(WRITE_ARRY[row].val, __u8); ++column) {
+-            if (WRITE_ARRY[row].comm == WRITE_ARRY[row].val[column]) {
+-
+-                //if (WRITE_ARRY[row].val[column] == 0xB9) {
+-                    //printf("Now Delay 10 ms!\n");
+-                    //mdelay(10);
+-                //}
+-                
+-                //printf("INFO: comm[%d] over! \n", row);
+-                break;
+-            }
+-            
++        for (column = 0; column < WRITE_ARRY_LEN[row]; ++column) {
+             //printf("\t comm[%d], val[%d] is = 0x%x \n", row, column, WRITE_ARRY[row].val[column]);    
+             ili9806_WriteData(WRITE_ARRY[row].val[column]);
+             
+         }
+         //printf("\n");
+     }
+@@ -433,4 +435,3 @@ int spi_lcd_ili9806_init(void)
+ 
+     return 0;
+ }
+-
+diff --git a/drivers/video/sunxi/sunxi_display.c b/drivers/video/sunxi/sunxi_display.c
+index f37f73a..4caedce 100644
+--- a/drivers/video/sunxi/sunxi_display.c
++++ b/drivers/video/sunxi/sunxi_display.c
+@@ -1444,7 +1444,6 @@ void *video_hw_init(void)
+ 		printf("Unknown monitor: '%s', falling back to '%s'\n",
+ 		       mon, sunxi_get_mon_desc(sunxi_display.monitor));
+ 
+-	st7701_init();
+ #ifdef CONFIG_VIDEO_HDMI
+ 	/* If HDMI/DVI is selected do HPD & EDID, and handle fallback */
+ 	if (sunxi_display.monitor == sunxi_monitor_dvi ||
+-- 
+2.39.5

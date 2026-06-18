@@ -1,0 +1,5 @@
+config BR2_PACKAGE_FBTEST
+	bool "fbtest"
+	depends on BR2_arm
+	help
+	  Small framebuffer color-bar test utility for Funboy display bring-up.

@@ -1,0 +1,9 @@
+--- a/arch/arm/boot/dts/sun8i-a23-a33.dtsi
++++ b/arch/arm/boot/dts/sun8i-a23-a33.dtsi
+@@ -339,6 +339,7 @@
+ 				pins = "PD2", "PD3", "PD4", "PD5", "PD6", "PD7",
+ 				       "PD10", "PD11", "PD12", "PD13", "PD14", "PD15",
+ 				       "PD18", "PD19", "PD20", "PD21", "PD22", "PD23",
++				       "PD24", "PD25", "PD26", "PD27";
+ 				function = "lcd0";
+ 			};

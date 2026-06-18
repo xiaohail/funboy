@@ -1,0 +1,92 @@
+--- a/arch/arm/boot/dts/sun8i-a33-funboy-40a.dts
++++ b/arch/arm/boot/dts/sun8i-a33-funboy-40a.dts
+@@ -6,6 +6,9 @@
+ #include "sunxi-common-regulators.dtsi"
+ 
+ / {
++	model = "FunBoy 40A HandSet A33";
++	compatible = "allwinner,funboy-a33", "allwinner,sun8i-a33";
++
+ 	aliases {
+ 		serial0 = &uart0;
+ 	};
+@@ -21,6 +24,35 @@
+ 		stdout-path = "serial0:115200n8";
+ 	};
+ 
++	panel: panel {
++		compatible = "panel-dpi";
++		backlight = <&backlight>;
++		power-supply = <&reg_vcc5v0>;
++
++		panel-timing {
++			clock-frequency = <25000000>;
++			hactive = <480>;
++			vactive = <800>;
++			hback-porch = <16>;
++			hfront-porch = <8>;
++			hsync-len = <8>;
++			vback-porch = <20>;
++			vfront-porch = <10>;
++			vsync-len = <10>;
++			hsync-active = <1>;
++			vsync-active = <1>;
++			de-active = <1>;
++			pixelclk-active = <1>;
++		};
++
++		port {
++			panel_input: endpoint@0 {
++				reg = <0>;
++				remote-endpoint = <&tcon0_out_panel>;
++			};
++		};
++	};
++
+ 	bat: battery {
+ 		compatible = "simple-battery";
+ 		constant_charge_current_max_microamp = <400000>;
+@@ -254,6 +286,23 @@
+ 	status = "okay";
+ };
+ 
++&de {
++	allwinner,pipelines = <&be0>;
++	status = "okay";
++};
++
++&fe0 {
++	status = "okay";
++};
++
++&be0 {
++	status = "okay";
++};
++
++&drc0 {
++	status = "okay";
++};
++
+ &pio {
+ 	/*
+ 	上 PE3  下 PE2   左 PE0  右 PE5
+@@ -379,6 +415,19 @@
+ 	status = "disabled";
+ };
+ 
++&tcon0 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&lcd_rgb666_pins>;
++	status = "okay";
++};
++
++&tcon0_out {
++	tcon0_out_panel: endpoint@0 {
++		reg = <0>;
++		remote-endpoint = <&panel_input>;
++	};
++};
++
+ &simplefb_lcd {
+ 	status = "okay";
+     vcc-lcd-supply = <&reg_vcc5v0>;

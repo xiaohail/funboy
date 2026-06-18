@@ -1,0 +1,7 @@
+config BR2_PACKAGE_LIBRETRO_2048
+	bool "libretro-2048"
+	help
+	  Small open-source 2048 game core for RetroArch/libretro.
+
+	  This core supports running without separate ROM/content, which
+	  makes it useful as an offline built-in test game.

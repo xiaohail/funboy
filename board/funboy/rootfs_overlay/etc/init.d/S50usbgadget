@@ -1,0 +1,15 @@
+#!/bin/sh
+# USB Serial Gadget - handled by g_serial built-in kernel driver
+# The gadget is created automatically at boot.
+# This script just logs the UDC status.
+start() {
+  for i in $(seq 1 10); do
+    UDC=$(ls /sys/class/udc/ 2>/dev/null | head -1)
+    if [ -n "$UDC" ]; then
+      echo "USB UDC ready: $UDC"
+      break
+    fi
+    sleep 1
+  done
+}
+case "$1" in start) start ;; stop) ;; esac
